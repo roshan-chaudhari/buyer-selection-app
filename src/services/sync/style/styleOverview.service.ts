@@ -86,6 +86,26 @@ export const styleOverviewService = {
         statusVal = Number(projItem.colorStatusId || styleDetails.Status || styleDetails.ProductMaterialStatus || 1);
       }
 
+      // 2.6 Map the Condition dropdown (As-Is / Small Change / Big Change) to its lookup id (GlrefId 232)
+      let conditionVal = "";
+      const appCondition = (projItem.selectionCondition || "").toLowerCase().trim();
+      // App names differ from the PLM lookup names
+      const plmConditionNames: Record<string, string> = {
+        "as-is": "as it is",
+        "small change": "with small change",
+        "big change": "with big change",
+      };
+      const projCondition = plmConditionNames[appCondition] ?? appCondition;
+      if (projCondition) {
+        const conditionOptions = await odata2Service.getLookupOptions(232);
+        const matchedCondition = conditionOptions.find((opt) => opt.value.toLowerCase().trim() === projCondition);
+        if (matchedCondition?.id) {
+          conditionVal = String(matchedCondition.id);
+        } else {
+          console.warn(`[StyleOverviewService] Condition "${projItem.selectionCondition}" not found in lookup 232. Leaving UserDefinedField5Id empty.`);
+        }
+      }
+
       const dateVal = formatDateToMMDDYYYY(projItem.sampleDue) || formatDateToMMDDYYYY(styleDetails.Date3 as string);
       const buyerVal = buyerId ? String(buyerId) : "";
       const altCodeVal = projectName || "";
@@ -96,6 +116,7 @@ export const styleOverviewService = {
         { fieldName: "StyleCode", value: styleDetails.StyleCode || "" },
         { fieldName: "Name", value: styleDetails.Name || "" },
         { fieldName: "Status", value: String(statusVal) },
+        { fieldName: "UserDefinedField5Id", value: conditionVal },
         { fieldName: "e315e0b5-425d-43cf-b18d-cb545bbf23b0", value: dateVal },
         { fieldName: "MarketField4Id", value: buyerVal },
         { fieldName: "AltCode", value: altCodeVal },

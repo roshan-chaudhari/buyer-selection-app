@@ -45,8 +45,8 @@ interface ParsedQrInfo {
 function parseQrData(raw: string): ParsedQrInfo {
   const trimmed = raw.trim();
 
-  // Match Style Number or Style Code
-  const styleMatch = trimmed.match(/Style\s*(?:Number|Code)\s*:\s*([^,;\n\r]+)/i);
+  // Match Style/Material Number or Code
+  const styleMatch = trimmed.match(/(?:Style|Material)\s*(?:Number|Code)\s*:\s*([^,;\n\r]+)/i);
   let styleNumber = styleMatch ? styleMatch[1].trim() : "";
 
   // If no prefix, extract the first segment before comma/semicolon/newline

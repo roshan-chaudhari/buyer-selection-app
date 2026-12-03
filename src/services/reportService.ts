@@ -75,13 +75,32 @@ function blobToDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+// Natural pixel size per data URL, so slides can fit images without stretching
+const imgSizes = new Map<string, { w: number; h: number }>();
+
+function loadImgSize(dataUrl: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth && img.naturalHeight) imgSizes.set(dataUrl, { w: img.naturalWidth, h: img.naturalHeight });
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = dataUrl;
+  });
+}
+
 /** Fetches image data through the existing backend EC2 proxy / S3 service and returns base64 data-URL */
 async function fetchImgDataUrl(ref: string | null | undefined): Promise<string | null> {
   if (!ref || !ref.trim()) return null;
   try {
-    if (ref.startsWith('data:')) return ref;
-    const blob = await resolveImageBlob(ref);
-    return blob ? await blobToDataUrl(blob) : null;
+    let dataUrl: string | null = ref;
+    if (!ref.startsWith('data:')) {
+      const blob = await resolveImageBlob(ref);
+      dataUrl = blob ? await blobToDataUrl(blob) : null;
+    }
+    if (dataUrl) await loadImgSize(dataUrl);
+    return dataUrl;
   } catch {
     return null;
   }
@@ -163,12 +182,18 @@ function addImageCell(
 
   // Image (if available from current application storage)
   if (dataUrl) {
-    const imgH = h - CAP_H - 0.10;
+    const boxW = w - 0.10;
+    const boxH = h - CAP_H - 0.10;
+    // Fit by the image's own aspect ratio; pptxgenjs 'contain' stretches when it doesn't know the real size
+    const size = imgSizes.get(dataUrl);
+    const scale = size ? Math.min(boxW / size.w, boxH / size.h) : 0;
+    const imgW = size ? size.w * scale : boxW;
+    const imgH = size ? size.h * scale : boxH;
     slide.addImage({
       data: dataUrl,
-      x: x + 0.05, y: y + 0.05,
-      w: w - 0.10, h: imgH,
-      sizing: { type: 'contain', w: w - 0.10, h: imgH },
+      x: x + 0.05 + (boxW - imgW) / 2,
+      y: y + 0.05 + (boxH - imgH) / 2,
+      w: imgW, h: imgH,
     });
   }
 

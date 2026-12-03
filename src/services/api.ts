@@ -420,6 +420,17 @@ export const odata2styleCopy = {
     return response.data;
   },
 
+  /** Styles whose StyleCode starts with `${baseCode}-` (existing -A, -B … variants) */
+  getStyleVariants: async (baseCode: string): Promise<unknown> => {
+    const token = getStoredToken();
+    const prefix = `${baseCode}-`.replace(/'/g, "''");
+    const filter = encodeURIComponent(`IsDeleted eq 0 and startswith(StyleCode, '${prefix}')`);
+    const response = await api.get(`/api/odata2/Style?$filter=${filter}&$select=StyleCode`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    return response.data;
+  },
+
   refreshStyleData: async (): Promise<unknown> => {
     const token = getStoredToken();
     const response = await api.get(`/api/odata2/Style`, {

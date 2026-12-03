@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
+import { Plus, ChevronLeft, ChevronRight, Trash2, Camera } from 'lucide-react';
 import ImageEditor from 'tui-image-editor';
 import 'tui-image-editor/dist/tui-image-editor.css';
 import 'tui-color-picker/dist/tui-color-picker.css';
 import Button from '../../components/Button';
+import Modal from '../../components/Modal';
 import styles from './AnnotationDrawer.module.scss';
 import { projectService, type ProjectItem } from '../../services/projectService';
 import { DEFAULT_GARMENT_SVG } from './constants';
@@ -315,6 +316,18 @@ export default function AnnotationDrawer({
 
       const files = Array.from(fileList);
       const base64List = await Promise.all(files.map(readFileAsBase64));
+      await addImages(base64List);
+    } catch (err) {
+      console.error("Failed to load file(s):", err);
+      setErrorMsg("Failed to load uploaded image(s).");
+    }
+
+    e.target.value = '';
+  };
+
+  /** Appends new base64 images and opens the first one in the editor (shared by upload and camera) */
+  const addImages = async (base64List: string[]) => {
+    try {
       const validBase64List = base64List.filter(Boolean);
 
       if (validBase64List.length > 0) {
@@ -337,8 +350,54 @@ export default function AnnotationDrawer({
       console.error("Failed to load file(s):", err);
       setErrorMsg("Failed to load uploaded image(s).");
     }
+  };
 
-    e.target.value = '';
+  // ── Camera capture ─────────────────────────────────────────────────────────
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [cameraError, setCameraError] = useState('');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const openCamera = () => {
+    setCameraError('mediaDevices' in navigator ? '' : 'Camera not supported in this browser.');
+    setIsCameraOpen(true);
+  };
+
+  useEffect(() => {
+    if (!isCameraOpen || !('mediaDevices' in navigator)) return;
+    let stream: MediaStream | null = null;
+    let cancelled = false;
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } })
+      .then(async (s) => {
+        if (cancelled) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream = s;
+        if (videoRef.current) {
+          videoRef.current.srcObject = s;
+          // Mobile browsers need an explicit play() even with autoPlay
+          await videoRef.current.play().catch(() => undefined);
+        }
+      })
+      .catch(() => setCameraError('Camera not available or access denied.'));
+    const video = videoRef.current;
+    return () => {
+      cancelled = true;
+      stream?.getTracks().forEach((t) => t.stop());
+      if (video) { video.pause(); video.srcObject = null; }
+    };
+  }, [isCameraOpen]);
+
+  const handleCapturePhoto = async () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    // Full camera resolution, so nothing is lost before annotation
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d')?.drawImage(video, 0, 0);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    setIsCameraOpen(false);
+    saveCurrentImageToState();
+    await addImages([dataUrl]);
   };
 
   /**
@@ -688,6 +747,29 @@ export default function AnnotationDrawer({
                   title="Upload additional image(s)"
                 >
                   {isNotInPlm ? "Add Image" : null}
+                </Button>
+
+                <Modal isOpen={isCameraOpen} onClose={() => setIsCameraOpen(false)} title="Take a Photo">
+                  {cameraError ? (
+                    <p style={{ color: 'var(--color-danger, #c0392b)' }}>{cameraError}</p>
+                  ) : (
+                    <video ref={videoRef} autoPlay playsInline muted style={{ width: '100%', borderRadius: 8, background: '#000' }} />
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+                    <Button variant="outline" onClick={() => setIsCameraOpen(false)}>Cancel</Button>
+                    <Button variant="primary" icon={<Camera size={14} />} onClick={handleCapturePhoto} disabled={!!cameraError}>
+                      Capture
+                    </Button>
+                  </div>
+                </Modal>
+                <Button
+                  variant="secondary"
+                  onClick={openCamera}
+                  icon={<Camera size={14} />}
+                  disabled={isSaving}
+                  title="Take a photo"
+                >
+                  {isNotInPlm ? "Camera" : null}
                 </Button>
 
                 {currentIndex > 0 && (

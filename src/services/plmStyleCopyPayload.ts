@@ -1,4 +1,6 @@
 import { computeIdGenContextValues } from "./plmIdGeneratorPayload";
+import { odata2styleCopy } from "./api";
+import { extractODataList } from "../utils/odata";
 
 export interface PlmStyleNodeInput {
   StyleNumber: string;
@@ -115,15 +117,43 @@ function indexToAlphaSuffix(index: number): string {
   return suffix;
 }
 
+/** Inverse of indexToAlphaSuffix: "A" → 0, "Z" → 25, "AA" → 26 … */
+export function alphaSuffixToIndex(suffix: string): number {
+  let n = 0;
+  for (const ch of suffix) n = n * 26 + (ch.charCodeAt(0) - 64);
+  return n - 1;
+}
+
+/** Next free index after the highest existing `${baseCode}-<LETTERS>` code; 0 ("A") when none exist */
+export function nextVariantIndex(baseCode: string, existingCodes: string[]): number {
+  const prefix = `${baseCode}-`.toUpperCase();
+  let max = -1;
+  for (const code of existingCodes) {
+    const upper = code.toUpperCase();
+    if (!upper.startsWith(prefix)) continue;
+    const rest = upper.slice(prefix.length);
+    if (/^[A-Z]+$/.test(rest)) max = Math.max(max, alphaSuffixToIndex(rest));
+  }
+  return max + 1;
+}
+
+/** Looks up the style's existing variants in PLM and returns the next suffix index */
+async function resolveVariantIndex(baseCode: string): Promise<number> {
+  try {
+    const rows = extractODataList<{ StyleCode?: string }>(await odata2styleCopy.getStyleVariants(baseCode));
+    return nextVariantIndex(baseCode, rows.map((r) => String(r.StyleCode ?? "")));
+  } catch (err) {
+    console.error("[StyleCopy] Failed to read existing variants, starting at -A:", err);
+    return 0;
+  }
+}
+
 export async function buildStyleCopyPayload(
   StyleNumber: string,
   Sequence: number,
   styleInput: PlmStyleNodeInput,
   schema: string,
   userId: number,
-  /** Zero-based variant index used to generate alphabetical suffix (-A, -B, -C …)
-   *  for As-Is and Small Change conditions. Defaults to 0 → "-A". */
-  variantSuffixIndex: number = 0,
 ): Promise<PlmStyleCopyRequest> {
   const { StyleId, StyleCode, SeasonId, BOMLineMainMaterial } = styleInput;
 
@@ -133,7 +163,8 @@ export async function buildStyleCopyPayload(
 
   // For As-Is / Small Change: append alphabetical suffix (-A, -B, …) to style name and code.
   // For Big Change (Copy Of): keep the "Copy of " prefix, no suffix appended.
-  const alphaSuffix = !isBigChange ? `-${indexToAlphaSuffix(variantSuffixIndex)}` : "";
+  // The postfix continues from what this style already has in PLM (X-A, X-B exist → X-C).
+  const alphaSuffix = !isBigChange ? `-${indexToAlphaSuffix(await resolveVariantIndex(StyleCode))}` : "";
   const styleNameValue = isBigChange ? "Copy of " : "";
   const infoClusterString = buildInfoClusters(StyleId);
 
